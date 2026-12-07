@@ -1,0 +1,25 @@
+{
+  "categories": [
+    {
+      "id": "ustalar",
+      "name": "🛠 Usta xizmatlari",
+      "services": [
+        {"id": "elektrik", "name": "⚡ Elektrik"},
+        {"id": "santexnik", "name": "🚰 Santexnik"},
+        {"id": "malyar", "name": "🎨 Malyar"},
+        {"id": "kafelchi", "name": "🧱 Kafelchi"},
+        {"id": "duradgor", "name": "🪚 Duradgor"},
+        {"id": "payvandchi", "name": "🔩 Payvandchi"},
+        {"id": "konditsioner", "name": "❄️ Konditsioner ustasi"},
+        {"id": "gisht", "name": "🧱 G‘isht teruvchi"},
+        {"id": "suvoqchi", "name": "🏠 Suvoqchi"},
+        {"id": "gipsokarton", "name": "🛠 Gipsokarton ustasi"},
+        {"id": "laminat", "name": "🪵 Laminat ustasi"},
+        {"id": "mebel", "name": "🪑 Mebel yig‘uvchi"},
+        {"id": "rom", "name": "🪟 Rom o‘rnatuvchi"},
+        {"id": "oboy", "name": "🖌 Oboy yopishtiruvchi"},
+        {"id": "tozalash", "name": "🧹 Tozalash xizmati"}
+      ]
+    }
+  ]
+}
