@@ -1,0 +1,9 @@
+{
+  "dependencies": {
+    "dotenv": "^18.0.10",
+    "node-telegram-bot-api": "^0.66.0"
+  },
+  "scripts": {
+    "start": "node bot.js"
+  }
+}
