@@ -2,6 +2,8 @@
 require('dotenv').config();
 const TelegramBot = require('node-telegram-bot-api');
 const fs = require('fs');
+const http = require('http');
+const express = require('express');
 
 const TOKEN = process.env.BOT_TOKEN;
 const ADMIN_ID = Number(process.env.ADMIN_CHAT_ID || 0);
@@ -11,7 +13,7 @@ if (!TOKEN || !ADMIN_ID) {
   process.exit(1);
 }
 
-const bot = new TelegramBot(TOKEN, { polling: true });
+const bot = new TelegramBot(TOKEN, { polling: false });
 const users = {};
 const FILE = './orders.json';
 
@@ -223,3 +225,37 @@ bot.on('message', async (msg) => {
 });
 
 console.log('ANGREN XIZMATLARI bot ishga tushdi!');
+
+const app = express();
+app.use(express.json());
+
+const PORT = process.env.PORT || 3000;
+const WEBHOOK_PATH = `/telegram/${TOKEN}`;
+
+app.get('/', (req, res) => {
+  res.send('ANGREN XIZMATLARI bot ishlayapti!');
+});
+
+app.post(WEBHOOK_PATH, (req, res) => {
+  try {
+    bot.processUpdate(req.body);
+    res.sendStatus(200);
+  } catch (error) {
+    console.log('Webhook xatosi:', error.message);
+    res.sendStatus(500);
+  }
+});
+
+app.listen(PORT, async () => {
+  console.log(`Server ${PORT} portda ishga tushdi`);
+
+  if (process.env.RENDER_EXTERNAL_URL) {
+    try {
+      const webhookUrl = `${process.env.RENDER_EXTERNAL_URL}${WEBHOOK_PATH}`;
+      await bot.setWebHook(webhookUrl);
+      console.log('Telegram webhook o‘rnatildi');
+    } catch (error) {
+      console.log('Webhook xatosi:', error.message);
+    }
+  }
+});
