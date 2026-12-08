@@ -6,9 +6,10 @@ const http = require('http');
 const express = require('express');
 
 const TOKEN = process.env.BOT_TOKEN;
-const ADMIN_ID = Number(process.env.ADMIN_CHAT_ID || 0);
+const ADMIN_IDS = (process.env.ADMIN_CHAT_IDS || process.env.ADMIN_CHAT_ID || '').split(',').map(x => Number(x.trim())).filter(x => Number.isSafeInteger(x) && x > 0);
+const isAdmin = (id) => ADMIN_IDS.includes(Number(id));
 
-if (!TOKEN || !ADMIN_ID) {
+if (!TOKEN || ADMIN_IDS.length === 0) {
   console.log('BOT_TOKEN yoki ADMIN_CHAT_ID sozlanmagan!');
   process.exit(1);
 }
@@ -52,7 +53,7 @@ function saveServicesData(data) {
 }
 
 bot.onText(/\/admin/, (msg) => {
-  if (msg.from.id !== ADMIN_ID) {
+  if (!isAdmin(msg.from.id)) {
     return bot.sendMessage(msg.chat.id, '⛔ Bu bo‘lim faqat administrator uchun!');
   }
 
@@ -94,7 +95,7 @@ bot.on('callback_query', async (q) => {
   const data = q.data || '';
   const chatId = q.message.chat.id;
   if (data.startsWith('adm:')) {
-    if (q.from.id !== ADMIN_ID) {
+    if (!isAdmin(q.from.id)) {
       return bot.answerCallbackQuery(q.id, { text: 'Faqat administrator!' });
     }
 
@@ -274,7 +275,7 @@ bot.on('callback_query', async (q) => {
   }
 
   if (data.startsWith('done:')) {
-    if (q.from.id !== ADMIN_ID) {
+    if (!isAdmin(q.from.id)) {
       return bot.answerCallbackQuery(q.id, {
         text: 'Bu tugma faqat administrator uchun!'
       });
@@ -315,7 +316,7 @@ bot.on('callback_query', async (q) => {
 bot.on('message', async (msg) => {
   const chatId = msg.chat.id;
 
-  if (adminActions[chatId] && msg.from.id === ADMIN_ID && msg.text) {
+  if (adminActions[chatId] && isAdmin(msg.from.id) && msg.text) {
     const action = adminActions[chatId];
     const name = msg.text.trim();
     if (name.length < 2 || name.length > 60) {
@@ -439,14 +440,20 @@ bot.on('message', async (msg) => {
       '🕒 Sana: ' + order.date;
 
     try {
-      await bot.sendMessage(ADMIN_ID, text, {
-        reply_markup: {
-          inline_keyboard: [[{
-            text: '✓ Bajarildi',
-            callback_data: 'done:' + order.id
-          }]]
-        }
-      });
+      const results = await Promise.allSettled(ADMIN_IDS.map(adminId =>
+        bot.sendMessage(adminId, text, {
+          reply_markup: {
+            inline_keyboard: [[{
+              text: '✓ Bajarildi',
+              callback_data: 'done:' + order.id
+            }]]
+          }
+        })
+      ));
+
+      if (results.every(result => result.status === 'rejected')) {
+        throw results[0].reason;
+      }
 
       return bot.sendMessage(
         chatId,
