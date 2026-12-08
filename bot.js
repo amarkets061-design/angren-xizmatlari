@@ -31,16 +31,43 @@ function save() {
   fs.writeFileSync(FILE, JSON.stringify(orders, null, 2));
 }
 
-const services = [
-  '⚡ Elektrik', '🚰 Santexnik',
-  '🎨 Malyar', '🧱 Kafelchi',
-  '🪚 Duradgor', '🔩 Payvandchi',
-  '❄️ Konditsioner ustasi', '🧱 G‘isht teruvchi',
-  '🏠 Suvoqchi', '🛠 Gipsokarton ustasi',
-  '🪵 Laminat ustasi', '🪑 Mebel yig‘uvchi',
-  '🪟 Rom o‘rnatuvchi', '🖌 Oboy yopishtiruvchi',
-  '🧹 Tozalash xizmati'
-];
+function loadServices() {
+  try {
+    const data = JSON.parse(fs.readFileSync('./services.json', 'utf8'));
+    return (data.categories || []).flatMap(category =>
+      (category.services || []).map(service => service.name)
+    );
+  } catch (error) {
+    console.log('Xizmatlar faylida xato:', error.message);
+    return [];
+  }
+}
+
+let services = loadServices();
+let adminActions = {};
+
+function saveServicesData(data) {
+  fs.writeFileSync('./services.json', JSON.stringify(data, null, 2));
+  services = loadServices();
+}
+
+bot.onText(/\/admin/, (msg) => {
+  if (msg.from.id !== ADMIN_ID) {
+    return bot.sendMessage(msg.chat.id, '⛔ Bu bo‘lim faqat administrator uchun!');
+  }
+
+  bot.sendMessage(msg.chat.id, '🔐 ADMIN PANEL\n\nKerakli bo‘limni tanlang:', {
+    reply_markup: {
+      inline_keyboard: [
+        [{ text: '📂 Kategoriyalar', callback_data: 'adm:categories' }],
+        [{ text: '🛠 Xizmatlar', callback_data: 'adm:services' }],
+        [{ text: '➕ Kategoriya qo‘shish', callback_data: 'adm:addcat' }],
+        [{ text: '➕ Xizmat qo‘shish', callback_data: 'adm:addservice' }]
+      ]
+    }
+  });
+});
+
 
 function menu() {
   const rows = [];
@@ -66,6 +93,172 @@ bot.onText(/\/start/, (msg) => {
 bot.on('callback_query', async (q) => {
   const data = q.data || '';
   const chatId = q.message.chat.id;
+  if (data.startsWith('adm:')) {
+    if (q.from.id !== ADMIN_ID) {
+      return bot.answerCallbackQuery(q.id, { text: 'Faqat administrator!' });
+    }
+
+    const db = JSON.parse(fs.readFileSync('./services.json', 'utf8'));
+
+    if (data === 'adm:categories' || data === 'adm:catlist') {
+      await bot.answerCallbackQuery(q.id);
+      return bot.sendMessage(chatId, '📂 Kategoriyalar:', {
+        reply_markup: {
+          inline_keyboard: [
+            ...db.categories.map(c => [{ text: c.name, callback_data: 'adm:showcat:' + c.id }]),
+            [{ text: '⬅️ Admin panel', callback_data: 'adm:back' }]
+          ]
+        }
+      });
+    }
+
+    if (data === 'adm:services' || data === 'adm:servlist') {
+      await bot.answerCallbackQuery(q.id);
+      const rows = db.categories.flatMap(c =>
+        c.services.map(s => [{ text: s.name, callback_data: 'adm:showservice:' + c.id + ':' + s.id }])
+      );
+      rows.push([{ text: '⬅️ Admin panel', callback_data: 'adm:back' }]);
+      return bot.sendMessage(chatId, '🛠 Xizmatlar ro‘yxati:', {
+        reply_markup: { inline_keyboard: rows }
+      });
+    }
+
+    if (data === 'adm:back') {
+      await bot.answerCallbackQuery(q.id);
+      return bot.sendMessage(chatId, '🔐 ADMIN PANEL', {
+        reply_markup: { inline_keyboard: [
+          [{ text: '📂 Kategoriyalar', callback_data: 'adm:catlist' }],
+          [{ text: '🛠 Xizmatlar', callback_data: 'adm:servlist' }],
+          [{ text: '➕ Kategoriya qo‘shish', callback_data: 'adm:addcat' }],
+          [{ text: '➕ Xizmat qo‘shish', callback_data: 'adm:addservice' }]
+        ]}
+      });
+    }
+
+    if (data === 'adm:addcat') {
+      adminActions[chatId] = { step: 'addcat' };
+      await bot.answerCallbackQuery(q.id);
+      return bot.sendMessage(chatId, 'Yangi kategoriya nomini yuboring:');
+    }
+
+    if (data === 'adm:addservice') {
+      await bot.answerCallbackQuery(q.id);
+      return bot.sendMessage(chatId, 'Xizmat qaysi kategoriyaga qo‘shilsin?', {
+        reply_markup: { inline_keyboard: db.categories.map(c => [
+          { text: c.name, callback_data: 'adm:newservice:' + c.id }
+        ]) }
+      });
+    }
+
+    if (data.startsWith('adm:newservice:')) {
+      const categoryId = data.split(':')[2];
+      if (!db.categories.some(c => c.id === categoryId)) {
+        return bot.answerCallbackQuery(q.id, { text: 'Kategoriya topilmadi!' });
+      }
+      adminActions[chatId] = { step: 'addservice', categoryId };
+      await bot.answerCallbackQuery(q.id);
+      return bot.sendMessage(chatId, 'Yangi xizmat nomini yuboring:');
+    }
+
+    if (data.startsWith('adm:showcat:')) {
+      const id = data.split(':')[2];
+      const category = db.categories.find(c => c.id === id);
+      await bot.answerCallbackQuery(q.id);
+      if (!category) return bot.sendMessage(chatId, 'Kategoriya topilmadi.');
+      return bot.sendMessage(chatId, category.name + '\nXizmatlar: ' + category.services.length, {
+        reply_markup: { inline_keyboard: [
+          [{ text: '✏️ Nomini o‘zgartirish', callback_data: 'adm:editcat:' + id }],
+          [{ text: '🗑 O‘chirish', callback_data: 'adm:confirmcat:' + id }],
+          [{ text: '⬅️ Orqaga', callback_data: 'adm:catlist' }]
+        ]}
+      });
+    }
+
+    if (data.startsWith('adm:showservice:')) {
+      const parts = data.split(':');
+      const category = db.categories.find(c => c.id === parts[2]);
+      const service = category?.services.find(s => s.id === parts[3]);
+      await bot.answerCallbackQuery(q.id);
+      if (!service) return bot.sendMessage(chatId, 'Xizmat topilmadi.');
+      return bot.sendMessage(chatId, '🛠 ' + service.name, {
+        reply_markup: { inline_keyboard: [
+          [{ text: '✏️ Nomini o‘zgartirish', callback_data: 'adm:editservice:' + parts[2] + ':' + parts[3] }],
+          [{ text: '🗑 O‘chirish', callback_data: 'adm:confirmservice:' + parts[2] + ':' + parts[3] }],
+          [{ text: '⬅️ Orqaga', callback_data: 'adm:servlist' }]
+        ]}
+      });
+    }
+
+    if (data.startsWith('adm:editcat:')) {
+      const id = data.split(':')[2];
+      if (!db.categories.some(c => c.id === id)) return bot.answerCallbackQuery(q.id, { text: 'Kategoriya topilmadi!' });
+      adminActions[chatId] = { step: 'editcat', id };
+      await bot.answerCallbackQuery(q.id);
+      return bot.sendMessage(chatId, 'Yangi kategoriya nomini yuboring:');
+    }
+
+    if (data.startsWith('adm:editservice:')) {
+      const parts = data.split(':');
+      const category = db.categories.find(c => c.id === parts[2]);
+      if (!category?.services.some(s => s.id === parts[3])) return bot.answerCallbackQuery(q.id, { text: 'Xizmat topilmadi!' });
+      adminActions[chatId] = { step: 'editservice', categoryId: parts[2], id: parts[3] };
+      await bot.answerCallbackQuery(q.id);
+      return bot.sendMessage(chatId, 'Yangi xizmat nomini yuboring:');
+    }
+
+    if (data.startsWith('adm:confirmcat:')) {
+      const id = data.split(':')[2];
+      const category = db.categories.find(c => c.id === id);
+      await bot.answerCallbackQuery(q.id);
+      if (!category) return bot.sendMessage(chatId, 'Kategoriya topilmadi.');
+      return bot.sendMessage(chatId, '⚠️ ' + category.name + ' va uning barcha xizmatlarini o‘chirasizmi?', {
+        reply_markup: { inline_keyboard: [[
+          { text: '✅ Ha, o‘chir', callback_data: 'adm:delcat:' + id },
+          { text: '❌ Bekor qilish', callback_data: 'adm:catlist' }
+        ]]}
+      });
+    }
+
+    if (data.startsWith('adm:delcat:')) {
+      const id = data.split(':')[2];
+      const index = db.categories.findIndex(c => c.id === id);
+      if (index < 0) return bot.answerCallbackQuery(q.id, { text: 'Kategoriya topilmadi!' });
+      db.categories.splice(index, 1);
+      saveServicesData(db);
+      await bot.answerCallbackQuery(q.id, { text: 'Kategoriya o‘chirildi!' });
+      return bot.sendMessage(chatId, '✅ Kategoriya o‘chirildi.', {
+        reply_markup: { inline_keyboard: [[{ text: 'Admin panel', callback_data: 'adm:back' }]] }
+      });
+    }
+
+    if (data.startsWith('adm:confirmservice:')) {
+      const parts = data.split(':');
+      await bot.answerCallbackQuery(q.id);
+      return bot.sendMessage(chatId, 'Bu xizmatni o‘chirishni tasdiqlaysizmi?', {
+        reply_markup: { inline_keyboard: [[
+          { text: '✅ Ha, o‘chir', callback_data: 'adm:delservice:' + parts[2] + ':' + parts[3] },
+          { text: '❌ Bekor qilish', callback_data: 'adm:servlist' }
+        ]]}
+      });
+    }
+
+    if (data.startsWith('adm:delservice:')) {
+      const parts = data.split(':');
+      const category = db.categories.find(c => c.id === parts[2]);
+      if (!category) return bot.answerCallbackQuery(q.id, { text: 'Kategoriya topilmadi!' });
+      const index = category.services.findIndex(s => s.id === parts[3]);
+      if (index < 0) return bot.answerCallbackQuery(q.id, { text: 'Xizmat topilmadi!' });
+      category.services.splice(index, 1);
+      saveServicesData(db);
+      await bot.answerCallbackQuery(q.id, { text: 'Xizmat o‘chirildi!' });
+      return bot.sendMessage(chatId, '✅ Xizmat o‘chirildi.', {
+        reply_markup: { inline_keyboard: [[{ text: 'Admin panel', callback_data: 'adm:back' }]] }
+      });
+    }
+
+    return bot.answerCallbackQuery(q.id);
+  }
+
 
   if (data.startsWith('service:')) {
     const index = Number(data.split(':')[1]);
@@ -121,6 +314,51 @@ bot.on('callback_query', async (q) => {
 
 bot.on('message', async (msg) => {
   const chatId = msg.chat.id;
+
+  if (adminActions[chatId] && msg.from.id === ADMIN_ID && msg.text) {
+    const action = adminActions[chatId];
+    const name = msg.text.trim();
+    if (name.length < 2 || name.length > 60) {
+      return bot.sendMessage(chatId, 'Nom 2 dan 60 tagacha belgidan iborat bo‘lsin. Qayta yuboring:');
+    }
+
+    const db = JSON.parse(fs.readFileSync('./services.json', 'utf8'));
+
+    if (action.step === 'editcat') {
+      const category = db.categories.find(c => c.id === action.id);
+      if (!category) return bot.sendMessage(chatId, 'Kategoriya topilmadi.');
+      category.name = name;
+    } else if (action.step === 'editservice') {
+      const category = db.categories.find(c => c.id === action.categoryId);
+      const service = category?.services.find(s => s.id === action.id);
+      if (!service) return bot.sendMessage(chatId, 'Xizmat topilmadi.');
+      service.name = name;
+    } else if (action.step === 'addcat') {
+      db.categories.push({
+        id: 'cat_' + Date.now(),
+        name,
+        services: []
+      });
+    } else if (action.step === 'addservice') {
+      const category = db.categories.find(c => c.id === action.categoryId);
+      if (!category) {
+        delete adminActions[chatId];
+        return bot.sendMessage(chatId, 'Kategoriya topilmadi. Qaytadan urinib ko‘ring.');
+      }
+      category.services.push({
+        id: 'service_' + Date.now(),
+        name
+      });
+    }
+
+    saveServicesData(db);
+    delete adminActions[chatId];
+    return bot.sendMessage(chatId, '✅ Saqlandi!', {
+      reply_markup: { inline_keyboard: [[
+        { text: '🔐 Admin panel', callback_data: 'adm:back' }
+      ]]}
+    });
+  }
   const user = users[chatId];
 
   if (!user || !user.step) return;
