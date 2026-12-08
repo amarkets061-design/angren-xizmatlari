@@ -32,25 +32,75 @@ function save() {
   fs.writeFileSync(FILE, JSON.stringify(orders, null, 2));
 }
 
-function loadServices() {
-  try {
-    const data = JSON.parse(fs.readFileSync('./services.json', 'utf8'));
-    return (data.categories || []).flatMap(category =>
-      (category.services || []).map(service => service.name)
-    );
-  } catch (error) {
-    console.log('Xizmatlar faylida xato:', error.message);
-    return [];
-  }
-}
+const GITHUB_TOKEN = process.env.GITHUB_TOKEN;
+const GIST_ID = process.env.GIST_ID;
 
-let services = loadServices();
+let servicesData = JSON.parse(fs.readFileSync('./services.json', 'utf8'));
+let services = [];
 let adminActions = {};
 
-function saveServicesData(data) {
-  fs.writeFileSync('./services.json', JSON.stringify(data, null, 2));
-  services = loadServices();
+function refreshServices() {
+  services = (servicesData.categories || []).flatMap(category =>
+    (category.services || []).map(service => service.name)
+  );
 }
+
+async function loadServicesData() {
+  if (!GITHUB_TOKEN || !GIST_ID) throw new Error('GITHUB_TOKEN yoki GIST_ID sozlanmagan!');
+
+  const response = await fetch('https://api.github.com/gists/' + GIST_ID, {
+    headers: {
+      Authorization: 'Bearer ' + GITHUB_TOKEN,
+      Accept: 'application/vnd.github+json',
+      'X-GitHub-Api-Version': '2022-11-28'
+    }
+  });
+
+  if (!response.ok) throw new Error('Gist yuklanmadi: HTTP ' + response.status);
+
+  const gist = await response.json();
+  const content = gist.files?.['services.json']?.content;
+  if (!content) throw new Error('Gist ichida services.json topilmadi!');
+
+  const data = JSON.parse(content);
+  if (!Array.isArray(data.categories)) throw new Error('Gist ma’lumoti noto‘g‘ri!');
+
+  servicesData = data;
+  fs.writeFileSync('./services.json', JSON.stringify(data, null, 2));
+  refreshServices();
+  console.log('Gist ma’lumotlari yuklandi!');
+}
+
+async function saveServicesData(data) {
+  const response = await fetch('https://api.github.com/gists/' + GIST_ID, {
+    method: 'PATCH',
+    headers: {
+      Authorization: 'Bearer ' + GITHUB_TOKEN,
+      Accept: 'application/vnd.github+json',
+      'X-GitHub-Api-Version': '2022-11-28',
+      'Content-Type': 'application/json'
+    },
+    body: JSON.stringify({
+      files: {
+        'services.json': { content: JSON.stringify(data, null, 2) }
+      }
+    })
+  });
+
+  if (!response.ok) throw new Error('Gist saqlanmadi: HTTP ' + response.status);
+
+  servicesData = data;
+  fs.writeFileSync('./services.json', JSON.stringify(data, null, 2));
+  refreshServices();
+  console.log('Gist ga saqlandi!');
+}
+
+const servicesReady = loadServicesData()
+  .then(() => true)
+  .catch(error => {
+    console.log('Gist xatosi:', error.message);
+    return false;
+  });
 
 bot.onText(/\/admin/, (msg) => {
   if (!isAdmin(msg.from.id)) {
@@ -99,7 +149,7 @@ bot.on('callback_query', async (q) => {
       return bot.answerCallbackQuery(q.id, { text: 'Faqat administrator!' });
     }
 
-    const db = JSON.parse(fs.readFileSync('./services.json', 'utf8'));
+    const db = JSON.parse(JSON.stringify(servicesData));
 
     if (data === 'adm:categories' || data === 'adm:catlist') {
       await bot.answerCallbackQuery(q.id);
@@ -225,7 +275,7 @@ bot.on('callback_query', async (q) => {
       const index = db.categories.findIndex(c => c.id === id);
       if (index < 0) return bot.answerCallbackQuery(q.id, { text: 'Kategoriya topilmadi!' });
       db.categories.splice(index, 1);
-      saveServicesData(db);
+      await saveServicesData(db);
       await bot.answerCallbackQuery(q.id, { text: 'Kategoriya o‘chirildi!' });
       return bot.sendMessage(chatId, '✅ Kategoriya o‘chirildi.', {
         reply_markup: { inline_keyboard: [[{ text: 'Admin panel', callback_data: 'adm:back' }]] }
@@ -250,7 +300,7 @@ bot.on('callback_query', async (q) => {
       const index = category.services.findIndex(s => s.id === parts[3]);
       if (index < 0) return bot.answerCallbackQuery(q.id, { text: 'Xizmat topilmadi!' });
       category.services.splice(index, 1);
-      saveServicesData(db);
+      await saveServicesData(db);
       await bot.answerCallbackQuery(q.id, { text: 'Xizmat o‘chirildi!' });
       return bot.sendMessage(chatId, '✅ Xizmat o‘chirildi.', {
         reply_markup: { inline_keyboard: [[{ text: 'Admin panel', callback_data: 'adm:back' }]] }
@@ -323,7 +373,7 @@ bot.on('message', async (msg) => {
       return bot.sendMessage(chatId, 'Nom 2 dan 60 tagacha belgidan iborat bo‘lsin. Qayta yuboring:');
     }
 
-    const db = JSON.parse(fs.readFileSync('./services.json', 'utf8'));
+    const db = JSON.parse(JSON.stringify(servicesData));
 
     if (action.step === 'editcat') {
       const category = db.categories.find(c => c.id === action.id);
@@ -352,7 +402,7 @@ bot.on('message', async (msg) => {
       });
     }
 
-    saveServicesData(db);
+    await saveServicesData(db);
     delete adminActions[chatId];
     return bot.sendMessage(chatId, '✅ Saqlandi!', {
       reply_markup: { inline_keyboard: [[
@@ -481,8 +531,10 @@ app.get('/', (req, res) => {
   res.send('ANGREN XIZMATLARI bot ishlayapti!');
 });
 
-app.post(WEBHOOK_PATH, (req, res) => {
+app.post(WEBHOOK_PATH, async (req, res) => {
   try {
+    const ready = await servicesReady;
+    if (!ready) return res.sendStatus(503);
     bot.processUpdate(req.body);
     res.sendStatus(200);
   } catch (error) {
@@ -493,6 +545,10 @@ app.post(WEBHOOK_PATH, (req, res) => {
 
 app.listen(PORT, async () => {
   console.log(`Server ${PORT} portda ishga tushdi`);
+  if (!await servicesReady) {
+    console.log('Gist ulanmagani uchun webhook o‘rnatilmadi.');
+    return;
+  }
 
   if (process.env.RENDER_EXTERNAL_URL) {
     try {
